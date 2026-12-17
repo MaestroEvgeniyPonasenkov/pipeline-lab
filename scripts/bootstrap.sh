@@ -9,7 +9,8 @@ docker compose run -T --rm --no-deps --user 0:0 --entrypoint sh artifactory -ec 
   chown 1030:1030 /var/opt/jfrog/artifactory /var/opt/jfrog/artifactory/etc "$dir" "$dir/artifactory.config.import.yml"
 ' <<'YAML'
 version: 1
-baseUrl: http://localhost:8081
+GeneralConfiguration:
+  baseUrl: "http://localhost:8081"
 OnboardingConfiguration:
   repoTypes:
     - docker

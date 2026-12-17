@@ -62,12 +62,16 @@ jobs:
           curl --fail-with-body -u admin:password -X PUT -H 'Content-Type: text/plain' --data 'http://localhost:8081' "$base/api/system/configuration/baseUrl"
           jf c add lab --url=http://localhost:8082 --user=admin --password=password --interactive=false --basic-auth-only
           jf rt ping
+      - name: Import Docker repositories
+        run: |
           scripts/import.sh
-          for i in {1..85}; do
+      - name: Verify the registry
+        run: |
+          for i in {1..62}; do
             if curl --max-time 4 -fs http://localhost:8082/artifactory/api/system/ping | grep -q OK; then break; fi
             sleep 4
           done
-          jf rt ping
+          curl -fsS --max-time 5 http://localhost:8082/artifactory/api/system/ping
           docker compose ps
           echo password | docker login localhost:8081 -u admin --password-stdin
       - name: Pull via virtual repository and inspect cache
@@ -107,4 +111,4 @@ jobs:
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs --tail 180 artifactory | grep -E 'ERROR|WARN|failed|Missing|denied' | tail -20
+          docker compose logs artifactory | grep -Ei 'onboarding|bootstrap.*config|config.*import|unrecognized|artifactory.*failed to start|caused by:|repository.*(fail|invalid)|invalid.*repository|validation error|parse error' | cut -c1-400 | tail -40

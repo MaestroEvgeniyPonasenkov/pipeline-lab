@@ -18,12 +18,7 @@ def template(kind):
             print("Docker template", item["key"], {k: list(v) for k, v in item.items()
                                                   if isinstance(v, dict)}, file=sys.stderr)
             return copy.deepcopy(item)
-    return {
-        "type": kind, "repoType": kind.upper(), "packageType": "docker",
-        "baseConfig": {"modelVersion": 2, "repoLayoutRef": "simple-default",
-                       "includesPattern": "**/*"},
-        "repoTypeConfig": {}, "packageTypeConfig": {}, "securityConfig": {}
-    }
+    raise SystemExit(f"No default Docker {kind} repository to copy")
 
 
 local = template("local")
@@ -33,14 +28,13 @@ for key in ("docker-staging-local", "docker-release-local"):
     group("local").append(dict(local, key=key))
 
 remote["key"] = "docker-ghcr"
-remote["repoTypeConfig"]["url"] = "https://ghcr.io"
-remote["repoTypeConfig"]["storeArtifactsLocally"] = True
+
 
 
 def replace_fields(node):
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "url" and isinstance(value, str) and "docker.io" in value:
+            if key == "url" and isinstance(value, str) and value.startswith("http"):
                 node[key] = "https://ghcr.io"
             elif key == "enableTokenAuthentication":
                 node[key] = "true" if isinstance(value, str) else True
@@ -57,7 +51,9 @@ virtual["key"] = "docker"
 options = virtual["repoTypeConfig"]
 members = [key for key, val in options.items()
            if "repo" in key.lower() and isinstance(val, list)]
-for key in members or ["repositoryRefs"]:
+if not members:
+    raise SystemExit("Missing virtual repository membership")
+for key in members:
     options[key] = ["docker-ghcr"]
 for key in list(options):
     if "defaultdeployment" in key.lower():

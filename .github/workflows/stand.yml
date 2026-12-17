@@ -27,16 +27,29 @@ jobs:
       JFROG_CLI_REPORT_USAGE: "false"
     steps:
       - uses: actions/checkout@v4
-      - name: Start JCR and PostgreSQL on localhost
+      - name: Pull PostgreSQL and JCR images
         run: |
           scripts/init.sh
           sudo chown 1030:1030 jcr-keys/master.key
-          docker compose up -d --quiet-pull
-          for i in {1..100}; do
-            if curl -fs http://localhost:8082/artifactory/api/system/ping | grep -q OK; then break; fi
-            sleep 4
-          done
-          curl -fsS http://localhost:8082/artifactory/api/system/ping
+          docker compose pull --quiet
+      - name: Start JCR and PostgreSQL on localhost
+        run: |
+          docker compose up -d --pull never
+          ready() {
+            for i in {1..65}; do
+              if curl --max-time 4 -fs http://localhost:8082/artifactory/api/system/ping | grep -q OK; then
+                return 0
+              fi
+              if [[ -z $(docker compose ps -q artifactory) ]]; then return 1; fi
+              sleep 4
+            done
+            return 1
+          }
+          if ! ready; then
+            docker compose ps -a
+            docker compose restart artifactory
+            ready
+          fi
           docker compose ps
       - name: Set up the lab registry
         env:
@@ -90,4 +103,4 @@ jobs:
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs --tail 70 artifactory | grep -E 'ERROR|WARN|failed|Missing|denied' | tail -20
+          docker compose logs --tail 180 artifactory | grep -E 'ERROR|WARN|failed|Missing|denied' | tail -20

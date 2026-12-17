@@ -1,4 +1,10 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-trixie
+
+# Обновляем пакеты Debian, для которых Trivy показал доступные исправления.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+    libc-bin libc6 libssl3t64 openssl openssl-provider-legacy libzstd1 login.defs passwd \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY requirements.txt .

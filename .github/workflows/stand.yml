@@ -14,7 +14,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
   registry:
@@ -34,6 +33,7 @@ jobs:
           docker compose pull --quiet
       - name: Start JCR and PostgreSQL on localhost
         run: |
+          scripts/bootstrap.sh
           docker compose up -d --pull never
           ready() {
             for i in {1..65}; do
@@ -52,8 +52,6 @@ jobs:
           fi
           docker compose ps
       - name: Set up the lab registry
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           curl -gfLsS 'https://releases.jfrog.io/artifactory/jfrog-cli/v2-jf/[RELEASE]/jfrog-cli-linux-amd64/jf' -o "$RUNNER_TEMP/jf"
           chmod +x "$RUNNER_TEMP/jf"
@@ -64,7 +62,13 @@ jobs:
           curl --fail-with-body -u admin:password -X PUT -H 'Content-Type: text/plain' --data 'http://localhost:8081' "$base/api/system/configuration/baseUrl"
           jf c add lab --url=http://localhost:8082 --user=admin --password=password --interactive=false --basic-auth-only
           jf rt ping
-          JCR_PASSWORD=password scripts/repositories.sh
+          scripts/import.sh
+          for i in {1..85}; do
+            if curl --max-time 4 -fs http://localhost:8082/artifactory/api/system/ping | grep -q OK; then break; fi
+            sleep 4
+          done
+          jf rt ping
+          docker compose ps
           echo password | docker login localhost:8081 -u admin --password-stdin
       - name: Pull via virtual repository and inspect cache
         run: |

@@ -22,3 +22,10 @@ def test_health_is_ok():
     assert response.status_code == 200
     payload = response.get_json()
     assert payload == {"status": "ok"}
+
+
+def test_index_links_to_health():
+    http = client()
+    link = http.get("/").get_json()["health_url"]
+    assert link == "/health"
+    assert http.get(link).get_json() == {"status": "ok"}

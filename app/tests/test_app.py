@@ -18,5 +18,7 @@ def test_index_contains_version():
 
 
 def test_health_is_ok():
-    payload = client().get("/health").get_json()
+    response = client().get("/health")
+    assert response.status_code == 200
+    payload = response.get_json()
     assert payload == {"status": "ok"}

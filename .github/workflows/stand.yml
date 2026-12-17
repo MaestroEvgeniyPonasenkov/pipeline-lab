@@ -1,0 +1,87 @@
+name: JCR lab
+on:
+  workflow_dispatch:
+    inputs:
+      accept_eula:
+        description: 'I accept the JFrog Container Registry EULA for this local lab'
+        type: boolean
+        default: false
+        required: true
+      full_cycle:
+        description: 'Deploy 1.0.0 and 1.0.1, then roll back'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  registry:
+    if: inputs.accept_eula
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      JFROG_CLI_AVOID_NEW_VERSION_WARNING: "true"
+      JFROG_CLI_OFFER_CONFIG: "false"
+      JFROG_CLI_REPORT_USAGE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start JCR and PostgreSQL on localhost
+        run: |
+          scripts/init.sh
+          sudo chown 1030:1030 jcr-keys/master.key
+          docker compose up -d --quiet-pull
+          for i in {1..100}; do
+            if curl -fs http://localhost:8082/artifactory/api/system/ping | grep -q OK; then break; fi
+            sleep 4
+          done
+          curl -fsS http://localhost:8082/artifactory/api/system/ping
+          docker compose ps
+      - name: Set up the lab registry
+        run: |
+          curl -gfLsS 'https://releases.jfrog.io/artifactory/jfrog-cli/v2-jf/[RELEASE]/jfrog-cli-linux-amd64/jf' -o "$RUNNER_TEMP/jf"
+          chmod +x "$RUNNER_TEMP/jf"
+          export PATH="$RUNNER_TEMP:$PATH"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          base=http://localhost:8081/artifactory
+          curl --fail-with-body --retry 5 --retry-delay 4 --retry-all-errors -u admin:password -X POST "$base/ui/jcr/eula/accept"
+          curl --fail-with-body -u admin:password -X PUT -H 'Content-Type: text/plain' --data 'http://localhost:8081' "$base/api/system/configuration/baseUrl"
+          jf c add lab --url=http://localhost:8082 --user=admin --password=password --interactive=false --basic-auth-only
+          jf rt ping
+          scripts/repositories.sh
+          echo password | docker login localhost:8081 -u admin --password-stdin
+      - name: Pull via virtual repository and inspect cache
+        run: |
+          image=localhost:8081/docker/maestroevgeniyponasenkov/pipeline-lab
+          docker pull "$image:latest"
+          docker run -d --name first -p 127.0.0.1:8080:8000 "$image:latest"
+          curl -fsS --retry 6 --retry-all-errors --retry-delay 1 http://localhost:8080/health
+          curl -fsS http://localhost:8080/
+          docker rm -f first
+          jf rt s 'docker-ghcr-cache/maestroevgeniyponasenkov/pipeline-lab/*' --limit=8 --include=path
+      - name: Promote and deploy 0.1.0
+        run: |
+          scripts/promote.sh 0.1.0
+          scripts/deploy.sh 0.1.0
+      - name: Promote and deploy 1.0.0
+        if: inputs.full_cycle
+        run: |
+          scripts/promote.sh 1.0.0
+          scripts/deploy.sh 1.0.0
+      - name: Promote and deploy 1.0.1
+        if: inputs.full_cycle
+        run: |
+          scripts/promote.sh 1.0.1
+          scripts/deploy.sh 1.0.1
+      - name: Roll back without rebuild
+        if: inputs.full_cycle
+        run: |
+          curl -fsS http://localhost:8080/
+          scripts/deploy.sh 1.0.0
+          curl -fsS http://localhost:8080/
+          jf rt s 'docker-ghcr-cache/maestroevgeniyponasenkov/pipeline-lab/*/manifest.json' --include=path
+      - name: Check startup on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 70 artifactory | grep -E 'ERROR|WARN|failed|Missing|denied' | tail -20

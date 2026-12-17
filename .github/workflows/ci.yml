@@ -23,6 +23,9 @@ jobs:
 
   docker:
     needs: lint-test
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      image: ${{ steps.ref.outputs.image }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,7 +51,13 @@ jobs:
             type=sha,format=long,enable=${{ github.ref_type == 'branch' }}
             type=sha,format=long,suffix=-${{ github.ref_name }},enable=${{ github.ref_type == 'tag' }}
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+      - name: Select unique SHA tag
+        id: ref
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          image=$(grep ':sha-' <<< "$TAGS")
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Build and load
         uses: docker/build-push-action@v6
         with:
@@ -62,7 +71,7 @@ jobs:
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+          image-ref: ${{ steps.ref.outputs.image }}
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore
@@ -81,3 +90,32 @@ jobs:
           while IFS= read -r tag; do
             docker push "$tag"
           done <<< "$TAGS"
+
+  smoke:
+    needs: docker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ${{ needs.docker.outputs.image }}
+      EXPECTED: ${{ needs.docker.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Start published image by SHA
+        run: |
+          docker pull "$IMAGE"
+          docker run -d --name smoke -p 127.0.0.1:8000:8000 "$IMAGE"
+      - name: Check health and exact version
+        run: scripts/smoke.sh http://127.0.0.1:8000 "$EXPECTED"
+      - name: Container logs
+        if: failure()
+        run: docker logs smoke
+      - name: Clean up
+        if: always()
+        run: docker rm -f smoke

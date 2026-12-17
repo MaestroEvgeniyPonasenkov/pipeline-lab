@@ -63,7 +63,7 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
-          severity: CRITICAL
+          severity: CRITICAL,HIGH
           exit-code: "1"
           scanners: vuln
       - name: Login to GHCR
